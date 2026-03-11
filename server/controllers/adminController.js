@@ -1,0 +1,115 @@
+const User = require("../models/User");
+const Temple = require("../models/Temple");
+const DarshanSlot = require("../models/DarshanSlot");
+const Booking = require("../models/Booking");
+
+/*
+----------------------------------
+ADMIN DASHBOARD STATS
+----------------------------------
+*/
+exports.getDashboardStats = async (req, res) => {
+  try {
+    const [
+      totalUsers,
+      totalTemples,
+      totalSlots,
+      totalBookings,
+      revenueData
+    ] = await Promise.all([
+      User.countDocuments(),
+      Temple.countDocuments(),
+      DarshanSlot.countDocuments(),
+      Booking.countDocuments(),
+      Booking.aggregate([
+        {
+          $group: {
+            _id: null,
+            totalRevenue: { $sum: "$totalAmount" }
+          }
+        }
+      ])
+    ]);
+
+    const totalRevenue =
+      revenueData.length > 0 ? revenueData[0].totalRevenue : 0;
+
+    res.status(200).json({
+      totalUsers,
+      totalTemples,
+      totalSlots,
+      totalBookings,
+      totalRevenue
+    });
+
+  } catch (error) {
+    console.error("Admin dashboard error:", error);
+    res.status(500).json({
+      message: "Failed to fetch dashboard statistics"
+    });
+  }
+};
+
+
+/*
+----------------------------------
+MONTHLY ANALYTICS
+----------------------------------
+*/
+exports.getMonthlyAnalytics = async (req, res) => {
+  try {
+    const analytics = await Booking.aggregate([
+      {
+        $group: {
+          _id: {
+            year: { $year: "$createdAt" },
+            month: { $month: "$createdAt" }
+          },
+          totalBookings: { $sum: 1 },
+          totalRevenue: { $sum: "$totalAmount" }
+        }
+      },
+      { $sort: { "_id.year": 1, "_id.month": 1 } }
+    ]);
+
+    res.status(200).json(analytics);
+
+  } catch (error) {
+    console.error("Monthly analytics error:", error);
+    res.status(500).json({
+      message: "Failed to fetch monthly analytics"
+    });
+  }
+};
+const { Parser } = require("json2csv");
+
+exports.exportBookingsReport = async (req, res) => {
+  try {
+    const bookings = await Booking.find()
+      .populate("userId", "name email")
+      .populate("slotId");
+
+    const formattedData = bookings.map(b => ({
+      BookingID: b._id,
+      UserName: b.userId?.name || "N/A",
+      UserEmail: b.userId?.email || "N/A",
+      SlotDate: b.slotId?.date || "N/A",
+      StartTime: b.slotId?.startTime || "N/A",
+      EndTime: b.slotId?.endTime || "N/A",
+      SeatsBooked: b.numberOfSeats,
+      TotalAmount: b.totalAmount,
+      CreatedAt: b.createdAt
+    }));
+
+    const parser = new Parser();
+    const csv = parser.parse(formattedData);
+
+    res.header("Content-Type", "text/csv");
+    res.attachment("darshan_bookings_report.csv");
+    return res.send(csv);
+
+  } catch (error) {
+    console.error("Export error:", error);
+    res.status(500).json({ message: "Failed to export report" });
+  }
+};
